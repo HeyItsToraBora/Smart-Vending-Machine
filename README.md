@@ -2,7 +2,7 @@
 
 Basics of Algorithms final project, written in Java. It uses only the standard library and runs on Java 8 or newer.
 
-A vending machine at Alexandria University must return change using **as few coins as possible**.
+A vending machine must return change using **as few coins as possible**.
 All amounts are in **piasters** (100 piasters = 1 EGP). The default coin system is
 `{25, 50, 100, 500, 1000, 2000}`.
 
