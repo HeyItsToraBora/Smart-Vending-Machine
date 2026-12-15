@@ -51,7 +51,7 @@ public class Benchmark {
         experimentVaryCoins();
     }
 
-    private void warmUp() {
+    void warmUp() {
         CoinSystem cs = new CoinSystem();
         GreedyChangeMaker g = new GreedyChangeMaker(cs);
         DPChangeMaker d = new DPChangeMaker(cs);
@@ -64,7 +64,7 @@ public class Benchmark {
     }
 
     /** Median time (ns) of one DP call. */
-    private long timeDP(DPChangeMaker dp, int amount) {
+    long timeDP(DPChangeMaker dp, int amount) {
         System.gc();                       // start each point with a clean heap
         sink += dp.makeChange(amount).totalCoins();   // one untimed run for this size
         long[] t = new long[runs];
@@ -77,7 +77,7 @@ public class Benchmark {
     }
 
     /** Median time (ns) of one greedy call, measured over batches. */
-    private double timeGreedy(GreedyChangeMaker g, int amount) {
+    double timeGreedy(GreedyChangeMaker g, int amount) {
         final int batch = 100000;
         double[] t = new double[runs];
         for (int r = 0; r < runs; r++) {
@@ -231,6 +231,15 @@ public class Benchmark {
             pw.close();
             System.out.println("(saved to " + outputDir.getPath() + ")");
         }
+    }
+
+    /** Number of amounts tried in experiment 1 (1000, 2000, 4000, ...). */
+    int getDoublings() {
+        return doublings;
+    }
+
+    static int[] coinPool() {
+        return COIN_POOL.clone();
     }
 
     public long getSink() {

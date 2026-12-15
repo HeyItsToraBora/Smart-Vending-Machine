@@ -18,8 +18,27 @@ This project:
 
 ## 1. How to run
 
+### Graphical interface (HTML + CSS)
+Double-click **`gui.bat`** (or run `java -cp out vending.Main --gui`). It compiles the project, starts a small
+web server inside Java, and opens **http://localhost:8080** in your browser. Keep the black window open while you
+use the GUI. If port 8080 is busy, the next free port is used and printed in that window.
+
+| Tab | What it shows |
+|---|---|
+| Vending machine | Pick a snack, insert coins and notes, press *Buy*. Greedy's and DP's change drop into two trays side by side. |
+| Compare algorithms | Greedy, DP tabulation and DP memoization on any amount: coins, number of steps, time and complexity. |
+| DP table | The `minCoins` / `lastCoin` tables with the reconstruction path highlighted. |
+| Is greedy safe? | The canonical proof for the current coins, plus counterexample cards ({25,100,125}, {200,500}, ...). |
+| Why DP? | Naive recursion vs memoization vs tabulation, as an operation count (the Fibonacci idea from the lecture). |
+| Running time | Runs the benchmark in Java and draws the log-log chart, the k chart and the measurements table. |
+
+You can edit the coin system in the top bar. Every tab then uses the new coins.
+The browser only **displays** results. Every number comes from the Java classes through `WebServer.java`,
+which uses the HTTP server built into the JDK, so nothing has to be installed.
+
 ### Windows (double-click or from `cmd`)
 ```
+gui.bat              graphical interface in the browser
 run.bat              interactive menu
 run.bat --demo       prints every part of the project
 run.bat --benchmark  timing experiments (CSV saved in results\)
@@ -30,6 +49,7 @@ test.bat             runs the tests
 ```
 javac -d out src/vending/*.java test/vending/*.java
 java -cp out vending.Main              # menu
+java -cp out vending.Main --gui        # HTML/CSS interface at http://localhost:8080
 java -cp out vending.Main --demo
 java -cp out vending.Main --benchmark  # add --quick for a shorter run
 java -cp out vending.TestRunner        # 23 tests
@@ -48,6 +68,7 @@ Create a Java project, mark `src` (and `test`) as source folders, and run `vendi
  6) Overlapping sub-problems: naive vs memoized vs tabulation
  7) Run timing experiments (benchmark)
  8) Change the coin system
+ 9) Open the graphical interface (browser)
 ```
 
 ---
@@ -67,7 +88,13 @@ src/vending/
   VendingMachine.java             sells a snack using any ChangeMaker
   Benchmark.java                  timing experiments, CSV output
   Money.java                      piasters -> "12.50 EGP"
-  Main.java                       menu / demo / benchmark entry point
+  Main.java                       menu / demo / benchmark / GUI entry point
+  WebServer.java                  built-in HTTP server: serves web/ and a JSON API for the GUI
+  Json.java                       tiny JSON writer (no library)
+web/
+  index.html                      GUI page structure
+  style.css                       GUI styles (machine, coins and notes, tables, charts)
+  app.js                          sends inputs to the Java server and draws the results
 test/vending/TestRunner.java      23 tests (no external libraries)
 results/                          benchmark CSVs and charts
 ```

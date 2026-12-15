@@ -10,6 +10,7 @@ import java.util.Scanner;
  *   java -cp out vending.Main --demo              (prints every part of the project)
  *   java -cp out vending.Main --benchmark         (timing experiments, CSV in results/)
  *   java -cp out vending.Main --benchmark --quick (smaller, faster benchmark)
+ *   java -cp out vending.Main --gui               (HTML/CSS interface in the browser)
  */
 public class Main {
 
@@ -37,6 +38,10 @@ public class Main {
             runDemo();
             return;
         }
+        if (args.length > 0 && args[0].equals("--gui")) {
+            WebServer.launch(8080, true);
+            return;                       // the server keeps running in its own threads
+        }
         if (args.length > 0 && args[0].equals("--benchmark")) {
             new Benchmark(quick, new File("results")).runAll();
             return;
@@ -59,8 +64,9 @@ public class Main {
             System.out.println(" 6) Overlapping sub-problems: naive vs memoized vs tabulation");
             System.out.println(" 7) Run timing experiments (benchmark)");
             System.out.println(" 8) Change the coin system");
+            System.out.println(" 9) Open the graphical interface (browser)");
             System.out.println(" 0) Exit");
-            int choice = readInt("Choose: ", 0, 8);
+            int choice = readInt("Choose: ", 0, 9);
             try {
                 switch (choice) {
                     case 1: buySnack(); break;
@@ -71,8 +77,13 @@ public class Main {
                     case 6: overlappingDemo(readInt("Amount in piasters (try 500..1000): ", 0, 5000)); break;
                     case 7: new Benchmark(askYesNo("Quick mode? (y/n): "), new File("results")).runAll(); break;
                     case 8: changeCoinSystem(); break;
+                    case 9:
+                        WebServer.launch(8080, true);
+                        System.out.println("The menu still works here; the GUI keeps running until you exit.");
+                        break;
                     default:
                         System.out.println("Goodbye!");
+                        System.exit(0);
                         return;
                 }
             } catch (IllegalArgumentException | IllegalStateException e) {
