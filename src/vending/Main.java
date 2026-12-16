@@ -26,6 +26,7 @@ public class Main {
 
     private static Scanner in = new Scanner(System.in);
     private static CoinSystem system = new CoinSystem();
+    private static CoinStock stock = CoinStock.uniform(system, 5);
 
     public static void main(String[] args) throws Exception {
         boolean quick = false;
@@ -65,8 +66,10 @@ public class Main {
             System.out.println(" 7) Run timing experiments (benchmark)");
             System.out.println(" 8) Change the coin system");
             System.out.println(" 9) Open the graphical interface (browser)");
+            System.out.println("10) Limited coin stock machine (exact change only)");
+            System.out.println("11) Watch the DP table fill up step by step");
             System.out.println(" 0) Exit");
-            int choice = readInt("Choose: ", 0, 9);
+            int choice = readInt("Choose: ", 0, 11);
             try {
                 switch (choice) {
                     case 1: buySnack(); break;
@@ -81,6 +84,8 @@ public class Main {
                         WebServer.launch(8080, true);
                         System.out.println("The menu still works here; the GUI keeps running until you exit.");
                         break;
+                    case 10: limitedStockMenu(); break;
+                    case 11: watchTableFill(readInt("Amount in piasters (small, e.g. 175): ", 0, 100000)); break;
                     default:
                         System.out.println("Goodbye!");
                         System.exit(0);
@@ -271,7 +276,161 @@ public class Main {
                 return;
             }
         }
+        stock = CoinStock.uniform(system, 5);
         System.out.println("Coin system is now " + system);
+        System.out.println("Coin stock reset to 5 of each coin.");
+    }
+
+    // -------------------------------------------------------------- part 10
+
+    private static void limitedStockMenu() {
+        while (true) {
+            System.out.println();
+            System.out.println("Coin tubes: " + stock + "   (total " + Money.format((int) stock.totalValue()) + ")");
+            System.out.println("Money you insert goes to the cash box; change is paid only from the tubes.");
+            System.out.println(" 1) Buy a snack");
+            System.out.println(" 2) Set the number of coins of one type");
+            System.out.println(" 3) Refill all tubes");
+            System.out.println(" 0) Back");
+            int choice = readInt("Choose: ", 0, 3);
+            try {
+                if (choice == 0) {
+                    return;
+                } else if (choice == 1) {
+                    printSnacks();
+                    int s = readInt("Snack: ", 1, SNACK_NAMES.length + 1);
+                    int price = s <= SNACK_NAMES.length ? SNACK_PRICES[s - 1]
+                            : readInt("Price in piasters: ", 0, 5_000_000);
+                    int paid = readInt("Paid (piasters): ", 0, 5_000_000);
+                    limitedSell(price, paid);
+                } else if (choice == 2) {
+                    for (int i = 0; i < system.size(); i++) {
+                        System.out.printf("  %d) coin %d (now %d)%n", i + 1, system.getCoin(i), stock.getAvailable(i));
+                    }
+                    int i = readInt("Coin: ", 1, system.size()) - 1;
+                    stock.setAvailable(i, readInt("How many coins: ", 0, CoinStock.MAX_PER_COIN));
+                } else {
+                    stock.refill(readInt("Fill every tube up to how many coins? ", 0, CoinStock.MAX_PER_COIN));
+                }
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                System.out.println("Error: " + e.getMessage());
+            }
+        }
+    }
+
+    /** Sells with the limited stock; greedy is shown only for comparison. */
+    private static void limitedSell(int price, int paid) {
+        if (paid < price) {
+            throw new IllegalArgumentException("Not enough money: paid " + Money.format(paid)
+                    + " but price is " + Money.format(price) + ".");
+        }
+        System.out.println("Price " + Money.format(price) + ", paid " + Money.format(paid)
+                + " -> change " + Money.format(paid - price));
+        System.out.println("  Tubes before: " + stock);
+        ChangeResult greedy = new LimitedStockGreedyChangeMaker(stock).makeChange(paid - price);
+        VendingMachine machine = new VendingMachine(stock);
+        ChangeResult dp = machine.sell(price, paid);       // takes the coins out of the stock
+        System.out.println("  " + greedy + "   (comparison only)");
+        System.out.println("  " + dp);
+        if (!dp.isFound()) {
+            System.out.println("  *** " + VendingMachine.EXACT_CHANGE_ONLY + " *** The machine cannot return "
+                    + Money.format(paid - price) + " with the coins it has.");
+            System.out.println("  The sale is cancelled and your " + Money.format(paid) + " is returned.");
+        } else {
+            if (!greedy.isFound()) {
+                System.out.println("  -> Greedy would have got stuck here; DP found a way with the coins left.");
+            } else if (greedy.totalCoins() > dp.totalCoins()) {
+                System.out.println("  -> Greedy would have used " + greedy.totalCoins() + " coins instead of "
+                        + dp.totalCoins() + ".");
+            }
+            System.out.println("  Change given. Tubes now: " + stock);
+        }
+    }
+
+    private static void printSnacks() {
+        for (int i = 0; i < SNACK_NAMES.length; i++) {
+            System.out.printf("  %d) %-10s %s (%d piasters)%n", i + 1, SNACK_NAMES[i],
+                    Money.format(SNACK_PRICES[i]), SNACK_PRICES[i]);
+        }
+        System.out.println("  " + (SNACK_NAMES.length + 1) + ") Other price");
+    }
+
+    // -------------------------------------------------------------- part 11
+
+    /** Prints every step of the bottom-up table filling. */
+    private static void watchTableFill(int amount) {
+        final int g = system.gcd();
+        if (amount / g > 40) {
+            throw new IllegalArgumentException("Choose a smaller amount (at most " + (40 * g)
+                    + " piasters) so the steps stay readable.");
+        }
+        final int cells = amount / g + 1;
+        final String[] shown = new String[cells];
+        for (int i = 0; i < cells; i++) {
+            shown[i] = ".";
+        }
+        shown[0] = "0";
+        System.out.println("Filling minCoins[0.." + amount + "] with coins " + system);
+        if (g > 1) {
+            System.out.println("(only multiples of " + g + " are shown; every other x stays INF)");
+        }
+        System.out.println("minCoins[0] = 0   (base case)");
+        printRow(shown, g);
+
+        DPChangeMaker dp = new DPChangeMaker(system);
+        dp.setStepListener(new DPChangeMaker.StepListener() {
+            public void onCheck(int x, int coinIndex, int coin, int candidate, int before, boolean improved) {
+                if (x % g != 0) {
+                    return;
+                }
+                if (coinIndex == 0) {
+                    System.out.println();
+                    System.out.println("x = " + x + ":");
+                }
+                String beforeText = before == DPChangeMaker.INF ? "INF" : String.valueOf(before);
+                if (coin > x) {
+                    System.out.printf("   try %5d : bigger than %d, skip%n", coin, x);
+                } else if (candidate == DPChangeMaker.INF) {
+                    System.out.printf("   try %5d : minCoins[%d] = INF, skip%n", coin, x - coin);
+                } else if (improved) {
+                    System.out.printf("   try %5d : 1 + minCoins[%d] = %d  < %s  -> new best%n",
+                            coin, x - coin, candidate, beforeText);
+                } else {
+                    System.out.printf("   try %5d : 1 + minCoins[%d] = %d  >= %s  (keep)%n",
+                            coin, x - coin, candidate, beforeText);
+                }
+            }
+
+            public void onCellDone(int x, int minCoins, int lastCoinIndex) {
+                if (x % g != 0) {
+                    return;
+                }
+                if (minCoins == DPChangeMaker.INF) {
+                    System.out.println("   => minCoins[" + x + "] = INF (cannot be made)");
+                    shown[x / g] = "INF";
+                } else {
+                    System.out.println("   => minCoins[" + x + "] = " + minCoins
+                            + ", lastCoin[" + x + "] = " + system.getCoin(lastCoinIndex));
+                    shown[x / g] = String.valueOf(minCoins);
+                }
+                printRow(shown, g);
+            }
+        });
+        ChangeResult r = dp.makeChange(amount);
+        System.out.println();
+        System.out.println("Done after " + r.getOperations() + " checks (n * k = " + amount + " * " + system.size() + ").");
+        System.out.println("Result: " + r);
+    }
+
+    private static void printRow(String[] shown, int g) {
+        StringBuilder xs = new StringBuilder("   x        :");
+        StringBuilder vs = new StringBuilder("   minCoins :");
+        for (int i = 0; i < shown.length; i++) {
+            xs.append(String.format("%6d", i * g));
+            vs.append(String.format("%6s", shown[i]));
+        }
+        System.out.println(xs);
+        System.out.println(vs);
     }
 
     // ----------------------------------------------------------------- demo
@@ -302,7 +461,28 @@ public class Main {
         overlappingDemo(400);
         overlappingDemo(700);
 
-        section("7) Benchmark: run  java -cp out vending.Main --benchmark");
+        section("7) Limited coin stock: the machine says EXACT CHANGE ONLY");
+        CoinSystem saved = system;
+        CoinStock savedStock = stock;
+        stock = new CoinStock(system, 3, 1, 4, 2, 1, 0);   // 25, 50, 100, 500, 1000, 2000
+        System.out.println("Coin tubes: " + stock);
+        limitedSell(750, 2000);
+        limitedSell(1250, 2000);
+        limitedSell(500, 1000);
+        limitedSell(350, 500);
+        System.out.println();
+        System.out.println("Greedy with limited stock can get stuck where DP still finds change:");
+        system = new CoinSystem(200, 500);
+        stock = new CoinStock(system, 3, 1);
+        System.out.println("Coins " + system + ", tubes: " + stock);
+        limitedSell(400, 1000);
+        system = saved;
+        stock = savedStock;
+
+        section("8) Watching the DP table fill up for 100 piasters");
+        watchTableFill(100);
+
+        section("9) Benchmark: run  java -cp out vending.Main --benchmark");
     }
 
     private static void section(String title) {

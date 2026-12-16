@@ -30,8 +30,13 @@ const PRESETS = [
   { coins: [1, 3, 4], story: "The classic textbook counterexample." }
 ];
 
+const TUBE_CAPACITY = 20;      // only for drawing the tube fill level
+const DEFAULT_STOCK = 10;
+
 const state = {
   coins: loadCoins(),
+  stock: loadStock(),          // coin value -> number of coins in the machine
+  limited: true,
   paid: 0,
   price: null,
   snack: null,
@@ -90,6 +95,29 @@ function loadCoins() {
     if (Array.isArray(saved) && saved.length && saved.every((c) => Number.isInteger(c) && c > 0)) return saved;
   } catch (e) { /* storage not available */ }
   return DEFAULT_COINS.slice();
+}
+
+function loadStock() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("vm-stock"));
+    if (saved && typeof saved === "object") return saved;
+  } catch (e) { /* storage not available */ }
+  return {};
+}
+
+function saveStock() {
+  try { localStorage.setItem("vm-stock", JSON.stringify(state.stock)); } catch (e) { /* ignore */ }
+}
+
+/** Stock counts in the same order as state.coins (ascending), as the server expects. */
+function stockList() {
+  return state.coins.map((c) => state.stock[c]);
+}
+
+function ensureStock() {
+  for (const c of state.coins) {
+    if (!Number.isInteger(state.stock[c]) || state.stock[c] < 0) state.stock[c] = DEFAULT_STOCK;
+  }
 }
 
 function saveCoins() {
@@ -186,6 +214,9 @@ function coinsChanged() {
   state.coins.sort((a, b) => a - b);
   saveCoins();
   renderCoinChips();
+  ensureStock();
+  saveStock();
+  renderTubes();
 }
 
 function initCoinEditor() {
@@ -267,6 +298,67 @@ function initMachine() {
   lcdIdle();
 }
 
+/* ------------------------------------------------------------- coin tubes */
+
+function renderTubes(flashValues) {
+  const box = $("tubes");
+  if (!box) return;
+  box.innerHTML = "";
+  box.classList.toggle("off", !state.limited);
+  for (let i = state.coins.length - 1; i >= 0; i--) {
+    const c = state.coins[i];
+    const n = state.stock[c];
+    const pct = Math.min(100, 100 * n / TUBE_CAPACITY);
+    const tube = h("div", {
+      class: "tube" + (n === 0 ? " low" : "") + (flashValues && flashValues.includes(c) ? " flash" : ""),
+      title: n + " coins of " + c + " piasters"
+    },
+      money(c),
+      h("div", { class: "tube-glass" }, h("div", { class: "tube-fill" + (n === 0 ? " empty" : ""), style: "height:" + pct + "%" })),
+      h("div", { class: "tube-count" }, String(n)),
+      h("div", { class: "tube-btns" },
+        h("button", { type: "button", title: "One coin less", onclick: () => setStock(c, n - 1) }, "−"),
+        h("button", { type: "button", title: "One coin more", onclick: () => setStock(c, n + 1) }, "+")));
+    box.appendChild(tube);
+  }
+}
+
+function setStock(coin, n) {
+  state.stock[coin] = Math.max(0, Math.min(1000, n));
+  saveStock();
+  renderTubes();
+}
+
+function setExactLamp(on) {
+  $("exactLamp").classList.toggle("on", on);
+}
+
+function initTubes() {
+  ensureStock();
+  saveStock();
+  renderTubes();
+  $("limitedToggle").addEventListener("change", (e) => {
+    state.limited = e.target.checked;
+    $("tubesNote").textContent = state.limited
+      ? "Change is paid only from these tubes, and the DP never uses more coins than a tube holds. The money you insert goes to the cash box."
+      : "Limited stock is off: the machine behaves as if it had unlimited coins of every type.";
+    setExactLamp(false);
+    renderTubes();
+  });
+  $("refillTubes").addEventListener("click", () => {
+    for (const c of state.coins) state.stock[c] = Math.max(state.stock[c], DEFAULT_STOCK);
+    saveStock(); setExactLamp(false); renderTubes(); lcdIdle();
+  });
+  $("noSmallCoins").addEventListener("click", () => {
+    for (const c of state.coins) if (c < 500) state.stock[c] = 0;
+    saveStock(); renderTubes();
+  });
+  $("emptyTubes").addEventListener("click", () => {
+    for (const c of state.coins) state.stock[c] = 0;
+    saveStock(); renderTubes();
+  });
+}
+
 function selectSnack(s) {
   state.snack = s;
   state.price = s.price;
@@ -295,22 +387,47 @@ async function buy() {
   const btn = $("buyButton");
   btn.disabled = true;
   try {
-    const d = await api("/api/sell", { price: state.price, paid: state.paid });
+    const params = { price: state.price, paid: state.paid };
+    if (state.limited) params.stock = stockList().join(",");
+    const d = await api("/api/sell", params);
     const name = state.snack ? state.snack.name : "Item";
-    lcd("THANK YOU! CHANGE " + egp(d.change), "PAID " + egp(d.paid) + " · PRICE " + egp(d.price));
     const slot = $("dispensed");
     slot.classList.remove("pop");
     void slot.offsetWidth;            // restart the animation
-    slot.textContent = "▼ " + name + " ▼";
-    slot.classList.add("pop");
 
     $("trayArea").hidden = false;
     const v = $("buyVerdict");
     v.className = "verdict " + d.verdict.type;
     v.textContent = "Change " + egp(d.change) + " (" + num(d.change) + " pt). " + d.verdict.text;
-    const impossible = d.verdict.type === "impossible";
-    fillTray("greedy", d.greedy, impossible);
-    fillTray("dp", d.dp, impossible);
+    setTrayTitles(d.limited);
+
+    if (d.exactChangeOnly || !d.dp.found) {
+      // the sale is refused: no snack, money back, stock unchanged
+      lcd("EXACT CHANGE ONLY", "MONEY RETURNED " + egp(d.paid), true);
+      setExactLamp(true);
+      slot.textContent = "↩ " + egp(d.paid) + " returned";
+      slot.classList.add("pop");
+      fillTray("greedy", d.greedy, false, true);
+      fillTray("dp", d.dp, false, true);
+    } else {
+      lcd("THANK YOU! CHANGE " + egp(d.change), "PAID " + egp(d.paid) + " · PRICE " + egp(d.price));
+      setExactLamp(false);
+      slot.textContent = "▼ " + name + " ▼";
+      slot.classList.add("pop");
+      const impossible = d.verdict.type === "impossible";
+      fillTray("greedy", d.greedy, impossible);
+      fillTray("dp", d.dp, impossible);
+      if (d.limited) {
+        const changed = [];
+        d.stockAfter.forEach((n, i) => {
+          const c = state.coins[i];
+          if (state.stock[c] !== n) changed.push(c);
+          state.stock[c] = n;
+        });
+        saveStock();
+        renderTubes(changed);
+      }
+    }
     state.paid = 0;
     $("paidText").textContent = egp(0);
     $("paidPiasters").textContent = "(0 pt)";
@@ -322,13 +439,21 @@ async function buy() {
   }
 }
 
-function fillTray(which, r, impossible) {
+function setTrayTitles(limited) {
+  document.querySelector(".tray-greedy .tag").textContent = limited ? "Greedy · limited stock" : "Greedy";
+  document.querySelector(".tray-dp .tag").textContent = limited ? "DP · limited stock (used by the machine)" : "Dynamic programming";
+}
+
+function fillTray(which, r, impossible, exactChange) {
   const tray = $(which + "Tray");
   tray.innerHTML = "";
   if (!r.found) {
-    tray.appendChild(h("div", { class: "tray-empty" }, impossible
-      ? "No combination of these coins makes this amount."
-      : "No change returned! The algorithm got stuck."));
+    let text = "No change returned! The algorithm got stuck.";
+    if (impossible) text = "No combination of these coins makes this amount.";
+    if (exactChange) text = which === "dp"
+      ? "Not possible with the coins in the tubes → EXACT CHANGE ONLY."
+      : "Could not make it either.";
+    tray.appendChild(h("div", { class: "tray-empty" }, text));
     $(which + "Count").textContent = "—";
   } else if (r.amount === 0) {
     tray.appendChild(h("div", { class: "muted" }, "Exact payment, so no change is needed."));
@@ -575,6 +700,177 @@ async function runWhy() {
   }
 }
 
+/* ------------------------------------------------------------- step-by-step DP */
+
+const player = {
+  data: null,      // answer of /api/trace
+  steps: [],       // the steps shown (maybe without "too big" checks)
+  index: 0,        // how many steps have been applied
+  timer: null
+};
+
+function initStepPlayer() {
+  $("stepForm").addEventListener("submit", (e) => { e.preventDefault(); loadSteps(); });
+  $("hideTooBig").addEventListener("change", () => { if (player.data) prepareSteps(); });
+  $("stepReset").addEventListener("click", () => { stopPlay(); showStep(0); });
+  $("stepBack").addEventListener("click", () => { stopPlay(); showStep(player.index - 1); });
+  $("stepNext").addEventListener("click", () => { stopPlay(); showStep(player.index + 1); });
+  $("stepEnd").addEventListener("click", () => { stopPlay(); showStep(player.steps.length); });
+  $("stepPlay").addEventListener("click", () => { player.timer ? stopPlay() : startPlay(); });
+  $("stepSpeed").addEventListener("input", () => { if (player.timer) { stopPlay(); startPlay(); } });
+}
+
+async function loadSteps() {
+  showError("stepError", null);
+  stopPlay();
+  try {
+    player.data = await api("/api/trace", { amount: $("stepAmount").value });
+    $("stepPlayer").hidden = false;
+    prepareSteps();
+  } catch (e) {
+    showError("stepError", e);
+  }
+}
+
+function prepareSteps() {
+  const hide = $("hideTooBig").checked;
+  player.steps = player.data.steps.filter((st) => !(hide && st.type === "check" && st.tooBig));
+  const d = player.data;
+  const notes = [];
+  if (d.gcd > 1) notes.push("Only multiples of " + d.gcd + " are shown: no coin combination makes the other amounts, so they stay ∞.");
+  if (hide) notes.push("Coins bigger than x are hidden, but the Java loop still checks them (" + num(d.totalChecks) + " checks in total = n × k).");
+  else notes.push("The Java loop makes " + num(d.totalChecks) + " checks in total (n × k).");
+  $("stepNote").textContent = notes.join(" ");
+  stopPlay();
+  showStep(0);
+}
+
+function startPlay() {
+  if (player.index >= player.steps.length) showStep(0);
+  const speed = Number($("stepSpeed").value);           // 1 (slow) .. 10 (fast)
+  const delay = Math.round(1400 / Math.pow(1.45, speed - 1));
+  $("stepPlay").textContent = "❚❚ Pause";
+  player.timer = setInterval(() => {
+    if (player.index >= player.steps.length) { stopPlay(); return; }
+    showStep(player.index + 1);
+  }, delay);
+}
+
+function stopPlay() {
+  if (player.timer) clearInterval(player.timer);
+  player.timer = null;
+  $("stepPlay").textContent = "▶ Play";
+}
+
+/** Rebuilds the table after the first 'index' steps (so Back works too). */
+function showStep(index) {
+  const d = player.data;
+  const steps = player.steps;
+  player.index = Math.max(0, Math.min(index, steps.length));
+
+  const value = {};        // x -> current minCoins (null = ∞)
+  const last = {};         // x -> last coin
+  const done = new Set([0]);
+  const working = new Set();
+  value[0] = 0;
+  for (let i = 0; i < player.index; i++) {
+    const st = steps[i];
+    if (st.type === "check") {
+      working.add(st.x);
+      if (!(st.x in value)) value[st.x] = null;
+      if (st.improved) { value[st.x] = st.candidate; last[st.x] = st.coin; }
+    } else {
+      done.add(st.x);
+      value[st.x] = st.value;
+      last[st.x] = st.last;
+    }
+  }
+  const cur = player.index > 0 ? steps[player.index - 1] : null;
+
+  // coin chips: which coin is being tried
+  const coinBox = $("stepCoins");
+  coinBox.innerHTML = "";
+  coinBox.appendChild(h("span", null, "Coins:"));
+  for (const c of d.coins) {
+    let cls = "step-coin";
+    if (cur && cur.type === "check" && cur.coin === c) cls += cur.tooBig ? " active skip" : " active";
+    coinBox.appendChild(h("span", { class: cls }, String(c)));
+  }
+
+  // explanation of the current step
+  $("stepExplain").innerHTML = "";
+  $("stepExplain").appendChild(explainStep(cur, d));
+
+  // when the table is complete, mark the cells on the reconstruction path
+  const onPath = new Set();
+  if (player.index === steps.length && d.result.found) {
+    let x = d.amount;
+    while (x > 0 && last[x]) { onPath.add(x); x -= last[x]; }
+    onPath.add(0);
+  }
+
+  // the cells
+  const grid = $("stepGrid");
+  grid.innerHTML = "";
+  for (const x of d.cells) {
+    const started = x in value;
+    let cls = "cell";
+    if (done.has(x)) cls += value[x] === null ? " done inf" : " done";
+    else if (working.has(x)) cls += value[x] === null ? " working inf" : " working";
+    if (cur && cur.x === x) cls += " current";
+    if (cur && cur.type === "check" && cur.from === x && !cur.tooBig) cls += " source";
+    if (cur && cur.type === "check" && cur.improved && cur.x === x) cls += " improved";
+    if (onPath.has(x)) cls += " path";
+    const v = !started ? "·" : value[x] === null ? "∞" : String(value[x]);
+    grid.appendChild(h("div", { class: cls },
+      h("div", { class: "cell-x" }, "x = " + x),
+      h("div", { class: "cell-v" }, v),
+      h("div", { class: "cell-l" }, last[x] !== undefined && last[x] !== null ? "last " + last[x] : "")));
+  }
+
+  $("stepCounter").textContent = "Step " + player.index + " / " + steps.length;
+  $("stepBack").disabled = player.index === 0;
+  $("stepReset").disabled = player.index === 0;
+  $("stepNext").disabled = player.index === steps.length;
+  $("stepEnd").disabled = player.index === steps.length;
+}
+
+function explainStep(st, d) {
+  const mono = (t) => h("span", { class: "mono" }, t);
+  if (!st) {
+    return h("div", null, mono("minCoins[0] = 0"), " is the base case: no coins are needed for 0. Press ",
+      h("strong", null, "Play"), " or ", h("strong", null, "Step"), " to fill the rest of the table from left to right.");
+  }
+  if (st.type === "done") {
+    if (st.value === null) {
+      return h("div", null, "All coins tried for x = " + st.x + ": nothing works, so ", mono("minCoins[" + st.x + "] = ∞"), ".");
+    }
+    const end = player.index === player.steps.length;
+    return h("div", null, "All coins tried for x = " + st.x + " → ",
+      mono("minCoins[" + st.x + "] = " + st.value), ", ", mono("lastCoin[" + st.x + "] = " + st.last), " ",
+      h("span", { class: "good" }, "✔"),
+      end ? h("span", null, " Table complete. Answer for " + num(d.amount) + " pt: ",
+        h("strong", null, d.result.found ? d.result.breakdown + " (" + d.result.totalCoins + " coins)" : "no solution"),
+        d.result.found ? ". Highlighted cells: the path back through lastCoin." : ".") : null);
+  }
+  const before = st.before === null ? "∞" : String(st.before);
+  if (st.tooBig) {
+    return h("div", null, "x = " + st.x + ", try coin " + st.coin + ": it is bigger than " + st.x + " → ",
+      h("span", { class: "keep" }, "skip"), ".");
+  }
+  if (st.candidate === null) {
+    return h("div", null, "x = " + st.x + ", try coin " + st.coin + ": ", mono("minCoins[" + st.from + "] = ∞"),
+      " (that amount cannot be made) → ", h("span", { class: "keep" }, "skip"), ".");
+  }
+  const calc = "1 + minCoins[" + st.from + "] = 1 + " + (st.candidate - 1) + " = " + st.candidate;
+  if (st.improved) {
+    return h("div", null, "x = " + st.x + ", try coin " + st.coin + ": ", mono(calc), " < " + before + " → ",
+      h("span", { class: "good" }, "new best"), ", ", mono("minCoins[" + st.x + "] = " + st.candidate), ".");
+  }
+  return h("div", null, "x = " + st.x + ", try coin " + st.coin + ": ", mono(calc), " ≥ " + before + " → ",
+    h("span", { class: "keep" }, "keep " + before), ".");
+}
+
 /* ------------------------------------------------------------- benchmark */
 
 function initBench() {
@@ -737,8 +1033,10 @@ document.addEventListener("DOMContentLoaded", () => {
   initCoinEditor();
   initTabs();
   initMachine();
+  initTubes();
   initCompare();
   initTable();
+  initStepPlayer();
   initSafe();
   initWhy();
   initBench();

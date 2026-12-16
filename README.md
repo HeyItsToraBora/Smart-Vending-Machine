@@ -12,7 +12,10 @@ This project:
 2. shows with **counterexamples** that greedy is fast but not always correct,
 3. **reconstructs the optimal coins** (not only their number) from the DP table,
 4. **measures the running time** and compares it with the theoretical complexity,
-5. **proves** that the company *can* trust greedy for the default coins, but not for other coin systems.
+5. **proves** that the company *can* trust greedy for the default coins, but not for other coin systems,
+6. handles a **limited coin stock**: the DP never uses more coins than the machine holds, and the machine shows
+   **"EXACT CHANGE ONLY"** when it cannot give change,
+7. **visualizes the DP table filling up step by step** for a small amount (in the GUI and in the console).
 
 ---
 
@@ -25,11 +28,11 @@ use the GUI. If port 8080 is busy, the next free port is used and printed in tha
 
 | Tab | What it shows |
 |---|---|
-| Vending machine | Pick a snack, insert coins and notes, press *Buy*. Greedy's and DP's change drop into two trays side by side. |
+| Vending machine | Pick a snack, insert coins and notes, press *Buy*. Greedy's and DP's change drop into two trays side by side. The **coin tubes** show the machine's stock: every sale takes coins out, you can add or remove coins, refill, or "run out of small coins". When the change cannot be paid, the machine lights **EXACT CHANGE ONLY** and returns the money. |
 | Compare algorithms | Greedy, DP tabulation and DP memoization on any amount: coins, number of steps, time and complexity. |
-| DP table | The `minCoins` / `lastCoin` tables with the reconstruction path highlighted. |
+| DP table | The `minCoins` / `lastCoin` tables with the reconstruction path highlighted, and a **step-by-step player** (Play, Pause, Step, Back, speed) that shows the table filling up one coin check at a time. |
 | Is greedy safe? | The canonical proof for the current coins, plus counterexample cards ({25,100,125}, {200,500}, ...). |
-| Why DP? | Naive recursion vs memoization vs tabulation, as an operation count (the Fibonacci idea from the lecture). |
+| Why DP? | Naive recursion vs memoization vs tabulation, as an operation count (the same idea as computing Fibonacci numbers). |
 | Running time | Runs the benchmark in Java and draws the log-log chart, the k chart and the measurements table. |
 
 You can edit the coin system in the top bar. Every tab then uses the new coins.
@@ -52,7 +55,7 @@ java -cp out vending.Main              # menu
 java -cp out vending.Main --gui        # HTML/CSS interface at http://localhost:8080
 java -cp out vending.Main --demo
 java -cp out vending.Main --benchmark  # add --quick for a shorter run
-java -cp out vending.TestRunner        # 23 tests
+java -cp out vending.TestRunner        # 36 tests
 ```
 
 ### IntelliJ / NetBeans / Eclipse
@@ -69,6 +72,8 @@ Create a Java project, mark `src` (and `test`) as source folders, and run `vendi
  7) Run timing experiments (benchmark)
  8) Change the coin system
  9) Open the graphical interface (browser)
+10) Limited coin stock machine (exact change only)
+11) Watch the DP table fill up step by step
 ```
 
 ---
@@ -84,8 +89,11 @@ src/vending/
     DPChangeMaker.java              DP bottom-up tabulation + reconstruction, O(n*k)
     MemoizedChangeMaker.java        DP top-down memoization, O(n*k)
     NaiveRecursiveChangeMaker.java  plain recursion (exponential), for comparison only
+    LimitedStockDPChangeMaker.java  DP that never uses more coins than in stock, O(n*k*s)
+    LimitedStockGreedyChangeMaker.java  greedy with a limited stock (comparison only), O(k)
+  CoinStock.java                  how many coins of each type the machine holds
   CounterExampleFinder.java       greedy vs DP on many amounts + canonical proof
-  VendingMachine.java             sells a snack using any ChangeMaker
+  VendingMachine.java             sells a snack, takes the change out of the stock, EXACT CHANGE ONLY
   Benchmark.java                  timing experiments, CSV output
   Money.java                      piasters -> "12.50 EGP"
   Main.java                       menu / demo / benchmark / GUI entry point
@@ -95,11 +103,11 @@ web/
   index.html                      GUI page structure
   style.css                       GUI styles (machine, coins and notes, tables, charts)
   app.js                          sends inputs to the Java server and draws the results
-test/vending/TestRunner.java      23 tests (no external libraries)
+test/vending/TestRunner.java      36 tests (no external libraries)
 results/                          benchmark CSVs and charts
 ```
 
-OOP concepts from the revision sessions:
+OOP concepts used:
 * **Encapsulation**: private fields and getters. `CoinSystem.getCoins()` returns a copy.
 * **Inheritance and abstraction**: every algorithm `extends ChangeMaker` and implements `solve()`.
 * **Polymorphism**: `VendingMachine` holds a `ChangeMaker`, so the same machine works with greedy or DP.
@@ -110,9 +118,9 @@ OOP concepts from the revision sessions:
 
 ---
 
-## 3. Greedy algorithm (Lecture 10)
+## 3. Greedy algorithm
 
-This follows the lecture's `Greedy(P)` template:
+It follows the general greedy template:
 
 | Step | In this problem |
 |---|---|
@@ -135,9 +143,9 @@ Greedy(amount)
 
 ---
 
-## 4. Dynamic programming (Lecture Week 12)
+## 4. Dynamic programming
 
-The lecture's four DP steps:
+The four DP steps:
 
 **1. Optimal substructure.** Suppose an optimal answer for amount x contains coin c. Then the other coins must
 form an optimal answer for x − c. If they didn't, we could swap them for fewer coins and get a better answer for x.
@@ -149,7 +157,7 @@ minCoins[x] =
                 MIN { 1 + minCoins[x - c_i]  :  c_i <= x }  x > 0     (INF if impossible)
 ```
 The sub-problems **overlap**. For example, `minCoins[100]` is needed by 125, 150, 200, 600, and many other amounts,
-just like `Fib(2)` in the lecture.
+just like `Fib(2)` is needed many times when Fibonacci numbers are computed recursively.
 
 **3. Bottom-up computation (tabulation).** Fill the table for x = 1, 2, …, n.
 
@@ -182,7 +190,7 @@ Reconstruction: 175 -(25)-> 150 -(50)-> 100 -(100)-> 0   =>  25 + 50 + 100 (3 co
 Reconstruction adds O(n / smallest coin) steps. **Space O(n)** for the two tables.
 DP is *pseudo-polynomial*: n is the **value** of the amount, not the size of the input.
 
-### Three ways to solve the same recurrence (like Fib in the lecture)
+### Three ways to solve the same recurrence
 
 | Method | Steps for 700 piasters | Complexity |
 |---|---|---|
@@ -195,7 +203,83 @@ Tabulation fills every x. Both are O(n·k) in the worst case.
 
 ---
 
-## 5. Greedy is not always correct: counterexamples
+## 5. Limited coin stock: "EXACT CHANGE ONLY"
+
+A real machine holds a fixed number of each coin in its **coin tubes** (`CoinStock`). The money a customer
+inserts goes to the cash box. Change is paid **only from the tubes**, and every sale takes coins out of them.
+
+With unlimited coins one table `minCoins[x]` was enough. Now the DP must also know how many coins of each type
+it has already used, so the table gets a second dimension. The second dimension is the coin types considered so far.
+Let sᵢ be the number of coins cᵢ in stock.
+
+```
+minCoins[i][x] = fewest coins that make x using only the first i coin types,
+                 with at most s_j coins of each type j
+
+minCoins[0][0] = 0
+minCoins[0][x] = INF                                            x > 0
+minCoins[i][x] = MIN over j = 0 .. min(s_i, x / c_i) of { j + minCoins[i-1][x - j*c_i] }
+```
+
+j is "how many coins of type i we use". Because j never goes above sᵢ, **the DP can never use more coins than
+the machine has**. A second table `used[i][x]` stores the best j. The coins are rebuilt by walking back from
+(k, n): for i = k down to 1, take `used[i][x]` coins of cᵢ and subtract them from x.
+
+If `minCoins[k][n] = INF`, the coins in the tubes cannot make the change. The sale is cancelled, the money is
+returned, and the machine shows **EXACT CHANGE ONLY**.
+
+**Time O(n · Σ (min(sᵢ, n/cᵢ) + 1)) ≤ O(n·k·s)**, where s is the largest stock of one coin.
+**Space O(n·k)** for the two tables. If n is larger than the total value of the tubes, the answer is
+"EXACT CHANGE ONLY" right away, without building a table.
+
+Example (menu option 10, `--demo` part 7). Tubes: 25×3, 50×1, 100×4, 500×2, 1000×1, 2000×0.
+
+| Sale | Change | DP gives | Tubes after |
+|---|---|---|---|
+| Chips 7.50, paid 20 | 1250 | 1000 + 100 + 100 + 50 | 25×3, 100×2, 500×2 |
+| Juice 12.50, paid 20 | 750 | 500 + 100 + 100 + 25 + 25 | 25×1, 500×1 |
+| Water 5.00, paid 10 | 500 | 500 | 25×1 |
+| Biscuits 3.50, paid 5 | 150 | **EXACT CHANGE ONLY**, money returned | unchanged |
+
+With limited stock greedy gets stuck much more easily. With coins `{200, 500}` and tubes 200×3, 500×1,
+a change of 600 makes greedy take the 500 and get stuck, while the DP returns 200 + 200 + 200.
+On the default coins, greedy with limited stock happens to stay optimal, because each coin divides the next one
+(25 | 50 | 100 | 500 | 1000 | 2000). The tests check this on 200 random stocks. The machine still uses the DP,
+because it stays correct if the coin system changes.
+
+The limited-stock DP is checked against a brute-force search over every combination, on 4 coin systems with
+30 random stocks each.
+
+---
+
+## 6. Watching the DP table fill up, step by step
+
+`DPChangeMaker` has an optional `StepListener`. The same loop that fills the table reports every coin check
+(x, coin, 1 + minCoins[x − c], improved or not) and every finished cell. The listener only watches; the algorithm
+does not change, and the tests check that it sees exactly n·k checks.
+
+* **GUI → DP table → "Watch the table fill up, step by step"**: enter a small amount (e.g. 175) and press
+  *Play* or *Step*. For each step:
+  * the current cell x is highlighted in orange, and the cell x − c it reads from in blue,
+  * the coin being tried is marked,
+  * one sentence explains the step, e.g. "x = 125, try coin 25: 1 + minCoins[100] = 1 + 1 = 2 < ∞ → new best".
+
+  *Back* and *Start* rewind the table. At the end, the path back through `lastCoin` is highlighted.
+* **Console → menu option 11** (and `--demo` part 8) prints the same steps and the table row after every cell:
+
+```
+x = 75:
+   try    25 : 1 + minCoins[50] = 2  < INF  -> new best
+   try    50 : 1 + minCoins[25] = 2  >= 2  (keep)
+   try   100 : bigger than 75, skip
+   => minCoins[75] = 2, lastCoin[75] = 25
+   x        :     0    25    50    75   100
+   minCoins :     0     1     1     2     .
+```
+
+---
+
+## 7. Greedy is not always correct: counterexamples
 
 These were found automatically by `CounterExampleFinder`, which compares greedy with DP on every amount:
 
@@ -211,7 +295,7 @@ Greedy's locally best choice (the biggest coin) can lead to a worse total. In th
 
 ---
 
-## 6. Can the company trust greedy for the default coins? Yes, and here is the proof
+## 8. Can the company trust greedy for the default coins? Yes, and here is the proof
 
 Testing a few amounts is not a proof. A coin system where greedy is always optimal is called **canonical**.
 The theorem of **Kozen & Zaks (1994)** says that for coins 1 = c₁ < … < c_k, if greedy is *not* optimal,
@@ -229,11 +313,11 @@ With `{25, 100, 125}` the same check finds a counterexample at 200, so greedy is
 
 ---
 
-## 7. Experimental running time vs. theory
+## 9. Experimental running time vs. theory
 
 Measurement method: JIT warm-up, then the **median** of 11 runs for each point. Greedy is too fast to time one call,
-so each greedy measurement times a batch of 100,000 calls and divides. Lecture 3 points out that raw time depends on
-the machine, so the program also counts the **dominant statement**, which does not.
+so each greedy measurement times a batch of 100,000 calls and divides. Raw time depends on the machine,
+so the program also counts the **dominant statement**, which does not.
 
 ### Experiment 1: vary n (k = 6)
 
@@ -268,7 +352,7 @@ The constant part comes from allocating the tables and setting every `minCoins[x
 
 ---
 
-## 8. Conclusion: which algorithm should the company trust?
+## 10. Conclusion: which algorithm should the company trust?
 
 | | Greedy | Dynamic programming |
 |---|---|---|
@@ -282,6 +366,8 @@ The constant part comes from allocating the tables and setting every `minCoins[x
 * **If the coin set changes** (a new coin is added, or the machine runs out of some coins), greedy can give
   extra coins or no change at all. The machine should **re-run the canonical check** (menu option 5, which takes milliseconds).
   If the system is not canonical, it should use **DP**, which is always correct and still fast for realistic amounts.
+* **With a limited coin stock**, the machine uses the limited-stock DP. It never promises coins it does not have,
+  finds change whenever the tubes can make it, and otherwise shows **EXACT CHANGE ONLY** and returns the money.
 
 Possible improvement: dividing all amounts and coins by the gcd (25) makes the DP table 25 times smaller and
 does not change the answer.

@@ -53,6 +53,29 @@ public class DPChangeMaker extends ChangeMaker {
 
     private int[] minCoins;  // value table
     private int[] lastCoin;  // "best choice" table used for reconstruction
+    private StepListener listener;
+
+    /**
+     * Gets told about every step while the table is filled, so the GUI and
+     * the console can show the table filling up step by step.
+     */
+    public interface StepListener {
+        /**
+         * One coin was tried for amount x.
+         * @param candidate 1 + minCoins[x - coin], or INF if the coin is too big
+         *                  or x - coin cannot be made
+         * @param before    minCoins[x] before this step
+         * @param improved  true if the candidate became the new minCoins[x]
+         */
+        void onCheck(int x, int coinIndex, int coin, int candidate, int before, boolean improved);
+
+        /** All coins were tried for x: its final value is known. */
+        void onCellDone(int x, int minCoins, int lastCoinIndex);
+    }
+
+    public void setStepListener(StepListener listener) {
+        this.listener = listener;
+    }
 
     public DPChangeMaker(CoinSystem system) {
         super(system);
@@ -74,11 +97,22 @@ public class DPChangeMaker extends ChangeMaker {
             lastCoin[x] = -1;
             for (int i = 0; i < k; i++) {
                 operations++;                              // dominant statement (n*k times)
-                if (coin[i] <= x && minCoins[x - coin[i]] != INF
-                        && minCoins[x - coin[i]] + 1 < minCoins[x]) {
-                    minCoins[x] = minCoins[x - coin[i]] + 1;
+                int candidate = INF;                       // 1 + minCoins[x - coin], if possible
+                if (coin[i] <= x && minCoins[x - coin[i]] != INF) {
+                    candidate = minCoins[x - coin[i]] + 1;
+                }
+                int before = minCoins[x];
+                boolean improved = candidate < before;
+                if (improved) {
+                    minCoins[x] = candidate;
                     lastCoin[x] = i;
                 }
+                if (listener != null) {
+                    listener.onCheck(x, i, coin[i], candidate, before, improved);
+                }
+            }
+            if (listener != null) {
+                listener.onCellDone(x, minCoins[x], lastCoin[x]);
             }
         }
 

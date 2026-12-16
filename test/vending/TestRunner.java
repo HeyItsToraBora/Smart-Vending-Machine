@@ -18,6 +18,10 @@ public class TestRunner {
         testMemoAndNaiveAgreeWithTabulation();
         testVendingMachine();
         testCoinSystem();
+        testLimitedStockMatchesBruteForce();
+        testLimitedStockMachine();
+        testLimitedGreedy();
+        testStepListener();
 
         System.out.println();
         System.out.println("Passed: " + passed + "   Failed: " + failed);
@@ -154,6 +158,142 @@ public class TestRunner {
             thrown = true;
         }
         check(thrown, "sell rejects insufficient payment");
+    }
+
+    /** Fewest coins using at most stock[i] coins of type i, by trying every combination. */
+    private static int bruteLimited(int[] coins, int[] stock, int amount, int index) {
+        if (amount == 0) {
+            return 0;
+        }
+        if (index < 0) {
+            return Integer.MAX_VALUE;
+        }
+        int best = Integer.MAX_VALUE;
+        for (int use = 0; use <= stock[index] && use * coins[index] <= amount; use++) {
+            int rest = bruteLimited(coins, stock, amount - use * coins[index], index - 1);
+            if (rest != Integer.MAX_VALUE) {
+                best = Math.min(best, rest + use);
+            }
+        }
+        return best;
+    }
+
+    private static void testLimitedStockMatchesBruteForce() {
+        int[][] systems = {{25, 50, 100, 500, 1000, 2000}, {25, 100, 125}, {200, 500}, {1, 3, 4}};
+        java.util.Random rnd = new java.util.Random(42);
+        boolean ok = true;
+        boolean neverOverStock = true;
+        for (int[] coins : systems) {
+            CoinSystem cs = new CoinSystem(coins);
+            for (int trial = 0; trial < 30; trial++) {
+                int[] counts = new int[cs.size()];
+                for (int i = 0; i < counts.length; i++) {
+                    counts[i] = rnd.nextInt(5);
+                }
+                CoinStock stock = new CoinStock(cs, counts);
+                LimitedStockDPChangeMaker dp = new LimitedStockDPChangeMaker(stock);
+                int max = (int) Math.min(stock.totalValue() + 100, 4000);
+                for (int x = 0; x <= max; x += (cs.gcd() > 1 ? cs.gcd() : 1)) {
+                    int expected = bruteLimited(cs.getCoins(), counts, x, cs.size() - 1);
+                    ChangeResult r = dp.makeChange(x);
+                    int got = r.isFound() ? r.totalCoins() : Integer.MAX_VALUE;
+                    if (expected != got || (r.isFound() && r.totalValue() != x)) {
+                        ok = false;
+                        System.out.println("  limited mismatch " + cs + " stock " + stock + " x=" + x
+                                + " expected " + expected + " got " + got);
+                    }
+                    for (int i = 0; i < cs.size(); i++) {
+                        if (r.getCount(i) > counts[i]) {
+                            neverOverStock = false;
+                        }
+                    }
+                }
+            }
+        }
+        check(ok, "limited-stock DP equals brute force (4 systems x 30 random stocks)");
+        check(neverOverStock, "limited-stock DP never uses more coins than in stock");
+    }
+
+    private static void testLimitedStockMachine() {
+        CoinSystem cs = new CoinSystem();
+        CoinStock stock = new CoinStock(cs, 3, 1, 4, 2, 1, 0);
+        VendingMachine vm = new VendingMachine(stock);
+        ChangeResult r1 = vm.sell(750, 2000);               // 1250 = 1000 + 100 + 100 + 50
+        check(r1.isFound() && r1.totalCoins() == 4, "limited machine: 12.50 EGP in 4 coins");
+        check(stock.getAvailable(4) == 0 && stock.getAvailable(1) == 0 && stock.getAvailable(2) == 2,
+                "limited machine: coins taken out of stock");
+        ChangeResult r2 = vm.sell(1250, 2000);              // 750 = 500 + 100 + 100 + 25 + 25
+        check(r2.isFound() && r2.totalCoins() == 5, "limited machine: 7.50 EGP in 5 coins with what is left");
+        vm.sell(500, 1000);                                  // 500 = 500
+        long before = stock.totalValue();
+        ChangeResult r4 = vm.sell(350, 500);                 // 150, but only one 25 left
+        check(!r4.isFound() && VendingMachine.message(r4).equals("EXACT CHANGE ONLY"),
+                "limited machine: EXACT CHANGE ONLY when stock is not enough");
+        check(stock.totalValue() == before, "failed sale does not change the stock");
+        check(vm.sell(500, 500).isFound(), "exact payment still works with empty tubes");
+    }
+
+    private static void testLimitedGreedy() {
+        CoinSystem cs = new CoinSystem(200, 500);
+        CoinStock stock = new CoinStock(cs, 3, 1);
+        check(!new LimitedStockGreedyChangeMaker(stock).makeChange(600).isFound()
+                        && new LimitedStockDPChangeMaker(stock).makeChange(600).totalCoins() == 3,
+                "{200,500}: limited greedy stuck at 600, limited DP uses 3 x 200");
+
+        // each default coin divides the next one, so limited greedy should still be optimal there
+        CoinSystem def = new CoinSystem();
+        java.util.Random rnd = new java.util.Random(7);
+        boolean ok = true;
+        for (int trial = 0; trial < 200 && ok; trial++) {
+            int[] counts = new int[def.size()];
+            for (int i = 0; i < counts.length; i++) {
+                counts[i] = rnd.nextInt(6);
+            }
+            CoinStock st = new CoinStock(def, counts);
+            LimitedStockGreedyChangeMaker g = new LimitedStockGreedyChangeMaker(st);
+            LimitedStockDPChangeMaker d = new LimitedStockDPChangeMaker(st);
+            for (int x = 0; x <= st.totalValue() && ok; x += 25) {
+                ChangeResult a = g.makeChange(x);
+                ChangeResult b = d.makeChange(x);
+                if (a.isFound() != b.isFound() || (a.isFound() && a.totalCoins() != b.totalCoins())) {
+                    ok = false;
+                    System.out.println("  default limited greedy differs: stock " + st + " x=" + x);
+                }
+            }
+        }
+        check(ok, "default coins: limited greedy equals limited DP on 200 random stocks");
+
+        CoinSystem odd = new CoinSystem(25, 100, 125);
+        CoinStock st = new CoinStock(odd, 3, 2, 1);
+        ChangeResult a = new LimitedStockGreedyChangeMaker(st).makeChange(200);
+        ChangeResult b = new LimitedStockDPChangeMaker(st).makeChange(200);
+        check(a.totalCoins() == 4 && b.totalCoins() == 2, "{25,100,125}: limited greedy 4 coins vs DP 2");
+    }
+
+    private static void testStepListener() {
+        final CoinSystem cs = new CoinSystem();
+        final int[] checks = {0};
+        final int[] lastValue = new int[176];
+        DPChangeMaker dp = new DPChangeMaker(cs);
+        dp.setStepListener(new DPChangeMaker.StepListener() {
+            public void onCheck(int x, int coinIndex, int coin, int candidate, int before, boolean improved) {
+                checks[0]++;
+            }
+
+            public void onCellDone(int x, int minCoins, int lastCoinIndex) {
+                lastValue[x] = minCoins;
+            }
+        });
+        dp.makeChange(175);
+        int[] table = dp.getMinCoinsTable();
+        boolean same = true;
+        for (int x = 1; x <= 175; x++) {
+            if (lastValue[x] != table[x]) {
+                same = false;
+            }
+        }
+        check(checks[0] == 175 * 6, "step listener sees every one of the n*k checks");
+        check(same, "step listener reports the same final values as the table");
     }
 
     private static void testCoinSystem() {

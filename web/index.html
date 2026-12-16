@@ -49,6 +49,7 @@
       <div class="machine">
         <div class="machine-head">
           <span class="machine-logo">ALEX<b>U</b> SNACKS</span>
+          <span class="exact-lamp" id="exactLamp">EXACT CHANGE ONLY</span>
           <span class="machine-lights"><i></i><i></i><i></i></span>
         </div>
         <div class="lcd" id="lcd">
@@ -83,6 +84,23 @@
 
         <button class="btn btn-big" id="buyButton">Buy &amp; return change</button>
         <div id="buyError" class="error" hidden></div>
+
+        <div class="card">
+          <div class="tubes-head">
+            <h2>3. Coin tubes (machine stock)</h2>
+            <label class="switch">
+              <input type="checkbox" id="limitedToggle" checked>
+              <span>Limited stock</span>
+            </label>
+          </div>
+          <p class="muted small" id="tubesNote">Change is paid only from these tubes, and the DP never uses more coins than a tube holds. The money you insert goes to the cash box.</p>
+          <div class="tubes" id="tubes"></div>
+          <div class="btn-row tubes-actions">
+            <button class="btn btn-small" type="button" id="refillTubes">Refill (10 each)</button>
+            <button class="btn btn-small btn-ghost" type="button" id="noSmallCoins">Run out of small coins</button>
+            <button class="btn btn-small btn-ghost" type="button" id="emptyTubes">Empty all</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -163,6 +181,38 @@
             <tbody></tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <div class="card" id="stepCard">
+      <h2>Watch the table fill up, step by step</h2>
+      <p class="muted">Each step is one check from the Java DP loop: for amount x, try a coin c and compare 1 + minCoins[x − c] with the best answer found so far.</p>
+      <form class="inline-form" id="stepForm">
+        <label class="field">
+          <span>Small amount (piasters)</span>
+          <input id="stepAmount" type="number" min="0" step="1" value="175">
+        </label>
+        <button class="btn" type="submit">Load steps</button>
+        <label class="check-label"><input type="checkbox" id="hideTooBig" checked> Hide coins that are too big</label>
+      </form>
+      <div id="stepError" class="error" hidden></div>
+
+      <div id="stepPlayer" hidden>
+        <div class="player-bar">
+          <div class="btn-row">
+            <button class="btn btn-small btn-ghost" type="button" id="stepReset" title="Back to the start">⏮ Start</button>
+            <button class="btn btn-small btn-ghost" type="button" id="stepBack" title="One step back">◀ Back</button>
+            <button class="btn btn-small" type="button" id="stepPlay">▶ Play</button>
+            <button class="btn btn-small btn-ghost" type="button" id="stepNext" title="One step forward">Step ▶</button>
+            <button class="btn btn-small btn-ghost" type="button" id="stepEnd" title="Jump to the end">End ⏭</button>
+          </div>
+          <label class="speed">Speed <input type="range" id="stepSpeed" min="1" max="10" value="5"></label>
+          <span class="step-counter" id="stepCounter"></span>
+        </div>
+        <div class="step-coins" id="stepCoins"></div>
+        <div class="step-explain" id="stepExplain"></div>
+        <div class="step-grid" id="stepGrid"></div>
+        <p class="muted small" id="stepNote"></p>
       </div>
     </div>
   </section>

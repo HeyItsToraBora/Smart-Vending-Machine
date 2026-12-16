@@ -30,7 +30,8 @@ import java.util.concurrent.Executors;
  * Start:  java -cp out vending.Main --gui      then open http://localhost:8080
  *
  * API (all answers are JSON):
- *   /api/sell?coins=25,50,...&price=750&paid=2000
+ *   /api/sell?coins=25,50,...&price=750&paid=2000[&stock=10,10,10,5,5,2]
+ *   /api/trace?coins=...&amount=175
  *   /api/change?coins=...&amount=3775
  *   /api/table?coins=...&amount=175
  *   /api/check?coins=...
@@ -46,6 +47,8 @@ public class WebServer {
     private static final int MAX_OVERLAP_AMOUNT = 1_000;
     private static final int MAX_COIN = 1_000_000;
     private static final int MAX_COIN_TYPES = 20;
+    private static final int MAX_TRACE_CELLS = 61;
+    private static final int MAX_LIMITED_CHANGE = 200_000;   // 2,000 EGP
 
     private final File webDir;
 
@@ -112,6 +115,9 @@ public class WebServer {
     private void register(HttpServer server) {
         api(server, "/api/sell", new Endpoint() {
             public Object handle(Map<String, String> q) { return sell(q); }
+        });
+        api(server, "/api/trace", new Endpoint() {
+            public Object handle(Map<String, String> q) { return trace(q); }
         });
         api(server, "/api/change", new Endpoint() {
             public Object handle(Map<String, String> q) { return change(q); }
@@ -228,6 +234,27 @@ public class WebServer {
         return cs;
     }
 
+    /** Optional "stock" parameter: one count per coin, in ascending coin order. */
+    private static CoinStock stockParam(Map<String, String> q, CoinSystem cs) {
+        String text = q.get("stock");
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        String[] parts = text.trim().split("[,\\s]+");
+        if (parts.length != cs.size()) {
+            throw new IllegalArgumentException("Give one stock count per coin (" + cs.size() + " coins).");
+        }
+        int[] counts = new int[parts.length];
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                counts[i] = Integer.parseInt(parts[i]);
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Stock counts must be whole numbers.");
+        }
+        return new CoinStock(cs, counts);
+    }
+
     private static int intParam(Map<String, String> q, String name, int min, int max) {
         String v = q.get(name);
         if (v == null || v.trim().isEmpty()) {
@@ -294,15 +321,99 @@ public class WebServer {
         CoinSystem cs = coins(q);
         int price = intParam(q, "price", 0, MAX_AMOUNT);
         int paid = intParam(q, "paid", 0, MAX_AMOUNT);
-        ChangeResult g = new VendingMachine(new GreedyChangeMaker(cs)).sell(price, paid);
-        ChangeResult d = new VendingMachine(new DPChangeMaker(cs)).sell(price, paid);
+        CoinStock stock = stockParam(q, cs);
         Map<String, Object> m = Json.obj();
         m.put("price", price);
         m.put("paid", paid);
         m.put("change", paid - price);
+
+        if (stock == null) {                      // unlimited coins
+            ChangeResult g = new VendingMachine(new GreedyChangeMaker(cs)).sell(price, paid);
+            ChangeResult d = new VendingMachine(new DPChangeMaker(cs)).sell(price, paid);
+            m.put("limited", false);
+            m.put("greedy", result(g, cs, "O(k)"));
+            m.put("dp", result(d, cs, "O(n·k)"));
+            m.put("verdict", verdict(g, d));
+            return m;
+        }
+
+        if (paid - price > MAX_LIMITED_CHANGE) {
+            throw new IllegalArgumentException("With limited stock the change must be at most "
+                    + Money.format(MAX_LIMITED_CHANGE) + ".");
+        }
+        // limited stock: greedy is computed first (comparison only), then the
+        // machine sells with the limited-stock DP and takes the coins out of the stock
+        ChangeResult g = new LimitedStockGreedyChangeMaker(stock).makeChange(Math.max(0, paid - price));
+        VendingMachine machine = new VendingMachine(stock);
+        ChangeResult d = machine.sell(price, paid);
+        m.put("limited", true);
         m.put("greedy", result(g, cs, "O(k)"));
-        m.put("dp", result(d, cs, "O(n·k)"));
-        m.put("verdict", verdict(g, d));
+        m.put("dp", result(d, cs, "O(n·k·s)"));
+        m.put("exactChangeOnly", !d.isFound());
+        m.put("message", VendingMachine.message(d));
+        m.put("stockAfter", stock.getAvailable());
+        if (!d.isFound()) {
+            Map<String, Object> v = Json.obj();
+            v.put("type", "exact-change");
+            v.put("text", VendingMachine.EXACT_CHANGE_ONLY + ": the coins in the machine cannot make "
+                    + Money.format(paid - price) + ". The sale is cancelled and your money is returned.");
+            m.put("verdict", v);
+        } else {
+            m.put("verdict", verdict(g, d));
+        }
+        return m;
+    }
+
+    /** Every step of the bottom-up DP, for the step-by-step animation. */
+    private Object trace(Map<String, String> q) {
+        CoinSystem cs = coins(q);
+        final int g = cs.gcd();
+        int amount = intParam(q, "amount", 0, (MAX_TRACE_CELLS - 1) * g);
+        final List<Object> steps = Json.list();
+        DPChangeMaker dp = new DPChangeMaker(cs);
+        dp.setStepListener(new DPChangeMaker.StepListener() {
+            public void onCheck(int x, int coinIndex, int coin, int candidate, int before, boolean improved) {
+                if (x % g != 0) {
+                    return;                       // never reachable, stays INF: not animated
+                }
+                Map<String, Object> st = Json.obj();
+                st.put("type", "check");
+                st.put("x", x);
+                st.put("coin", coin);
+                st.put("from", coin <= x ? x - coin : null);
+                st.put("tooBig", coin > x);
+                st.put("candidate", candidate == DPChangeMaker.INF ? null : candidate);
+                st.put("before", before == DPChangeMaker.INF ? null : before);
+                st.put("improved", improved);
+                steps.add(st);
+            }
+
+            public void onCellDone(int x, int minCoins, int lastCoinIndex) {
+                if (x % g != 0) {
+                    return;
+                }
+                Map<String, Object> st = Json.obj();
+                st.put("type", "done");
+                st.put("x", x);
+                st.put("value", minCoins == DPChangeMaker.INF ? null : minCoins);
+                st.put("last", lastCoinIndex < 0 ? null : cs.getCoin(lastCoinIndex));
+                steps.add(st);
+            }
+        });
+        ChangeResult r = dp.makeChange(amount);
+
+        List<Object> cells = Json.list();
+        for (int x = 0; x <= amount; x += g) {
+            cells.add(x);
+        }
+        Map<String, Object> m = Json.obj();
+        m.put("amount", amount);
+        m.put("gcd", g);
+        m.put("coins", cs.getCoins());
+        m.put("cells", cells);
+        m.put("steps", steps);
+        m.put("totalChecks", r.getOperations());
+        m.put("result", result(r, cs, "O(n·k)"));
         return m;
     }
 
